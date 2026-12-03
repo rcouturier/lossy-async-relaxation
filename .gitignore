@@ -1,0 +1,5 @@
+main
+pagerank
+*.o
+results*/
+*.bin
