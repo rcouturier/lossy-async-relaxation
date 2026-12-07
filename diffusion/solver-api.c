@@ -1258,8 +1258,20 @@ int asynchronousSend_norm(solverData_t *alldat, double *Vec, int i)
     {
       if (alldat->state == ST_REST)
       {
-        ierr += MPI_Wait(alldat->vecSend + i, &st);
-        send_flag = 1;
+        /* rev2 (07/12/2026) : attente de la fin du dernier envoi en continuant a traiter les receptions
+           (un MPI_Wait bloquant pouvait interbloquer deux voisins passant en ST_REST en meme temps) */
+        do
+        {
+          ierr += MPI_Test(alldat->vecSend + i, &send_flag, &st);
+          if (!send_flag)
+          {
+            ierr += asynchronousRecv_norm(alldat);
+            /* arret global deja decide : le voisin peut etre dans asyncFinalize, on sort (l'envoi sera purge) */
+            ierr += MPI_Test(&alldat->stopRecv, &alldat->stop_flag, &st);
+            if (alldat->stop_flag)
+              break;
+          }
+        } while (!send_flag);
       }
       else
       {
@@ -1309,8 +1321,20 @@ int asynchronousSend_sz(solverData_t *alldat, double *Vec, int i)
     {
       if (alldat->state == ST_REST)
       {
-        ierr += MPI_Wait(alldat->vecSend + i, &st);
-        send_flag = 1;
+        /* rev2 (07/12/2026) : attente de la fin du dernier envoi en continuant a traiter les receptions
+           (un MPI_Wait bloquant pouvait interbloquer deux voisins passant en ST_REST en meme temps) */
+        do
+        {
+          ierr += MPI_Test(alldat->vecSend + i, &send_flag, &st);
+          if (!send_flag)
+          {
+            ierr += asynchronousRecv_sz(alldat);
+            /* arret global deja decide : le voisin peut etre dans asyncFinalize, on sort (l'envoi sera purge) */
+            ierr += MPI_Test(&alldat->stopRecv, &alldat->stop_flag, &st);
+            if (alldat->stop_flag)
+              break;
+          }
+        } while (!send_flag);
       }
       else
       {
@@ -1449,9 +1473,13 @@ int asyncFinalize(solverData_t *alldat)
         ierr += MPI_Cancel(alldat->vecRecv + i);
         ierr += MPI_Wait(alldat->vecRecv + i, &st);
       }
-      ierr += MPI_Irecv(
-          alldat->recvBuf[i], alldat->nmess[i], MPI_DOUBLE, alldat->topo[i],
-          TAG_VEC, alldat->mpiCom, alldat->vecRecv + i);
+      if (alldat->sz == 1)  /* rev2 (07/12/2026) : un message compresse en vol peut depasser nmess doubles */
+        MyMPI_Irecv(alldat->nmess[i], MPI_DOUBLE, alldat->topo[i], TAG_VEC,
+                    alldat->mpiCom, alldat->vecRecv + i, alldat->rbuf[i], 18 * (alldat->nx * alldat->ny) + 100);
+      else
+        ierr += MPI_Irecv(
+            alldat->recvBuf[i], alldat->nmess[i], MPI_DOUBLE, alldat->topo[i],
+            TAG_VEC, alldat->mpiCom, alldat->vecRecv + i);
     }
   }
   ierr += MPI_Barrier(alldat->mpiCom);
